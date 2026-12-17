@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import glob
 import hashlib
 import hmac
 import io
@@ -194,13 +195,16 @@ TR = {
   "c_daily": "Daily limit (GB) — 0 = none", "c_total": "Total limit (GB) — 0 = none",
   "edit_btn": "Edit", "edit_title": "Edit user", "edit_id": "ID", "edit_port": "Port", "edit_proto": "Protocol",
   "edit_speed": "Max speed (Mbps) — 0 = unlimited", "edit_daily": "Daily limit (GB) — 0 = none",
+  "edit_name": "Username", "edit_name_hint": "Renaming issues a new certificate for this user: the old .ovpn stops working, download the new one.",
+  "f_edit_name": "Name may only contain letters, digits, _ and - (max 32 characters)",
+  "edit_days": "Days left until expiry — 0 = unlimited", "f_edit_days": "Days left must be between 0 and 3650",
   "edit_total": "Total limit (GB) — 0 = none", "edit_save": "Save", "edit_cancel": "Cancel",
   "edit_warn": "Changing ID, port or protocol restarts this user's VPN and the old .ovpn file stops working — download the new one.",
   "reset_usage": "Reset usage", "confirm_reset": "Reset the usage counters of {name}?",
   "f_edit_ok": "User {name} updated", "f_edit_id": "ID must be a positive number that no other user uses",
   "f_edit_lim": "Limits must be between 0 and 1000000 GB",
   "f_edit_fail": "Update failed, previous settings were restored: {err}", "f_reset_ok": "Usage of {name} was reset",
-  "blk_daily": "Blocked: daily limit", "blk_total": "Blocked: total limit", "lim_daily": "Daily", "lim_total": "Total",
+  "blk_daily": "Blocked: daily limit", "blk_total": "Blocked: total limit", "blk_expired": "Pending: time expired", "lim_daily": "Daily", "lim_total": "Total",
   "u_local_ip": "Local IP", "u_last": "Last connection", "u_online": "Online", "u_offline": "Offline",
   "u_never": "Never connected", "u_since": "since", "u_today": "Today", "u_daily_lim": "Daily limit",
   "u_total_lim": "Total limit", "u_nolimit": "No limit", "ago_now": "just now", "ago_min": "{n} min ago",
@@ -290,13 +294,16 @@ TR = {
   "c_daily": "سقف روزانه (GB) — ۰ = بدون سقف", "c_total": "سقف کلی (GB) — ۰ = بدون سقف",
   "edit_btn": "ویرایش", "edit_title": "ویرایش کاربر", "edit_id": "ID", "edit_port": "پورت", "edit_proto": "پروتکل",
   "edit_speed": "حداکثر سرعت (Mbps) — ۰ = نامحدود", "edit_daily": "سقف روزانه (GB) — ۰ = بدون سقف",
+  "edit_name": "نام کاربر", "edit_name_hint": "تغییر نام یه گواهی جدید برای این کاربر صادر می‌کنه: فایل .ovpn قبلی از کار می‌افته، فایل جدید رو دانلود کن.",
+  "f_edit_name": "نام فقط می‌تونه شامل حروف انگلیسی، عدد، _ و - باشه (حداکثر ۳۲ کاراکتر)",
+  "edit_days": "روز باقی‌مانده تا پایان — ۰ = نامحدود", "f_edit_days": "روز باقی‌مانده باید بین ۰ تا ۳۶۵۰ باشه",
   "edit_total": "سقف کلی (GB) — ۰ = بدون سقف", "edit_save": "ذخیره", "edit_cancel": "انصراف",
   "edit_warn": "تغییر ID، پورت یا پروتکل، VPN این کاربر رو ری‌استارت می‌کنه و فایل .ovpn قبلی از کار می‌افته؛ فایل جدید رو دانلود کن.",
   "reset_usage": "ریست مصرف", "confirm_reset": "شمارنده‌های مصرف {name} صفر بشن؟",
   "f_edit_ok": "کاربر {name} به‌روز شد", "f_edit_id": "ID باید عدد مثبتی باشه که کاربر دیگه‌ای ازش استفاده نمی‌کنه",
   "f_edit_lim": "سقف‌ها باید بین ۰ تا ۱۰۰۰۰۰۰ گیگابایت باشن",
   "f_edit_fail": "به‌روزرسانی ناموفق بود، تنظیمات قبلی برگشت: {err}", "f_reset_ok": "مصرف {name} صفر شد",
-  "blk_daily": "مسدود: سقف روزانه", "blk_total": "مسدود: سقف کلی", "lim_daily": "روزانه", "lim_total": "کلی",
+  "blk_daily": "مسدود: سقف روزانه", "blk_total": "مسدود: سقف کلی", "blk_expired": "معلق: اتمام زمان", "lim_daily": "روزانه", "lim_total": "کلی",
   "u_local_ip": "آی‌پی لوکال", "u_last": "آخرین اتصال", "u_online": "آنلاین", "u_offline": "آفلاین",
   "u_never": "هیچ‌وقت وصل نشده", "u_since": "از", "u_today": "امروز", "u_daily_lim": "سقف روزانه",
   "u_total_lim": "سقف کلی", "u_nolimit": "بدون سقف", "ago_now": "همین الان", "ago_min": "{n} دقیقه پیش",
@@ -862,6 +869,57 @@ def edit_instance(u, new_id, new_port, new_proto):
     return True, ""
 
 
+def _revoke_cert(name):
+    run(["./easyrsa", "--batch", "revoke", name], cwd=ED)
+    run(["./easyrsa", "gen-crl"], cwd=ED, env=dict(os.environ, EASYRSA_CRL_DAYS="3650"))
+    try:
+        shutil.copy(f"{ED}/pki/crl.pem", f"{SERVER_DIR}/crl.pem")
+        os.chmod(f"{SERVER_DIR}/crl.pem", 0o644)
+    except OSError:
+        pass
+
+
+def rename_instance(u, new):
+    """Rename a user: new certificate (new common name), conf, ccd and .ovpn; the old ones are removed.
+    ID, port, subnet and protocol stay the same. Returns (ok, error)."""
+    old = u["name"]
+    port, sub, proto = u["port"], u["subnet"], u.get("proto", "udp")
+    ok, err = new_client_cert(new)
+    if not ok:
+        return False, err
+    run(["systemctl", "disable", "--now", f"openvpn-server@{old}"])
+    ipp_old, ipp_new = f"{SERVER_DIR}/ipp-{old}.txt", f"{SERVER_DIR}/ipp-{new}.txt"
+    if os.path.exists(ipp_old):
+        os.rename(ipp_old, ipp_new)
+    try:
+        ok, err = activate_instance(new, port, sub, proto, revoke_on_fail=False, cleanup_on_fail=False)
+    except Exception as e:
+        ok, err = False, str(e)
+    if not ok:
+        run(["systemctl", "disable", "--now", f"openvpn-server@{new}"])
+        for p in (f"{SERVER_DIR}/{new}.conf", f"{OVPN_DIR}/{new}.ovpn"):
+            if os.path.exists(p):
+                os.remove(p)
+        shutil.rmtree(f"{SERVER_DIR}/ccd-{new}", ignore_errors=True)
+        if os.path.exists(ipp_new):
+            os.rename(ipp_new, ipp_old)
+        _revoke_cert(new)
+        if not u.get("blocked"):
+            run(["systemctl", "enable", "--now", f"openvpn-server@{old}"])
+        return False, err
+    for p in (f"{SERVER_DIR}/{old}.conf", f"{OVPN_DIR}/{old}.ovpn"):
+        if os.path.exists(p):
+            os.remove(p)
+    shutil.rmtree(f"{SERVER_DIR}/ccd-{old}", ignore_errors=True)
+    _revoke_cert(old)
+    u["name"] = new
+    with SLOCK:
+        for d in (USAGE, RATES, CONN):
+            if old in d:
+                d[new] = d.pop(old)
+    return True, ""
+
+
 def remove_instance(u, revoke=True):
     name = u["name"]
     run(["systemctl", "disable", "--now", f"openvpn-server@{name}"])
@@ -1183,19 +1241,41 @@ def reaper():
     while True:
         time.sleep(60)
         try:
-            with LOCK:
-                st = load_state()
-                keep = []
-                for u in st["users"]:
-                    if u.get("expires") and u["expires"] <= time.time():
-                        remove_instance(u)
-                    else:
-                        keep.append(u)
-                if len(keep) != len(st["users"]):
-                    st["users"] = keep
-                    save_state(st)
+            enforce_blocks()   # expired users become pending (blocked), nothing is deleted
         except Exception as e:
             print("reaper error:", e, flush=True)
+
+
+LOG_CLEAN_FILE = f"{BASE}/last_log_clean"
+LOG_CLEAN_EVERY = 7 * 86400
+
+
+def clean_logs():
+    run(["journalctl", "--rotate"])
+    run(["journalctl", "--vacuum-time=1s"])
+    for pat in ("/var/log/openvpn*.log", "/var/log/openvpn/*.log", f"{SERVER_DIR}/*.log"):
+        for p in glob.glob(pat):
+            try:
+                if os.path.isfile(p):
+                    open(p, "w").close()
+            except OSError:
+                pass
+
+
+def log_cleaner():
+    while True:
+        try:
+            try:
+                last = float(open(LOG_CLEAN_FILE).read().strip())
+            except (OSError, ValueError):
+                last = 0
+            if time.time() - last >= LOG_CLEAN_EVERY:
+                clean_logs()
+                with open(LOG_CLEAN_FILE, "w") as f:
+                    f.write(str(time.time()))
+        except Exception as e:
+            print("log cleaner error:", e, flush=True)
+        time.sleep(3600)
 
 
 def restore_rules():
@@ -1562,6 +1642,8 @@ def daily_bytes(rec):
 
 def limit_reason(u, rec):
     rec = rec or {}
+    if u.get("expires") and u["expires"] <= time.time():
+        return "expired"
     if u.get("limit_total") and rec.get("up", 0) + rec.get("down", 0) >= u["limit_total"] * GB:
         return "total"
     du, dd = daily_bytes(rec)
@@ -2576,11 +2658,13 @@ def index():
             left = exp - now
             total = max(exp - u.get("created", now), 1)
             u["left_txt"] = fmt_left(left)
+            u["days_left"] = int(-(-left // 86400)) if left > 0 else ""
             u["pct"] = max(0, min(100, int(left / total * 100)))
             u["level"] = "bad" if left < 86400 else ("warn" if left < 3 * 86400 else "ok")
             stats["soon"] += left < 3 * 86400
         else:
             u["left_txt"], u["pct"], u["level"] = None, 100, "ok"
+            u["days_left"] = 0
             stats["unlimited"] += 1
     host = re.sub(r":\d+$", "", request.host)
     px_state, ex_state = feature_state()
@@ -2903,6 +2987,7 @@ def extend(name):
             u["expires"] = max(u.get("expires") or 0, time.time()) + days * 86400
             save_state(st)
             flash(tr("f_extended", days=days, name=name), "ok")
+    enforce_blocks()
     return redirect(url_for("index"))
 
 
@@ -2915,6 +3000,7 @@ def unlimit(name):
             if u["name"] == name:
                 u["expires"] = None
         save_state(st)
+    enforce_blocks()
     flash(tr("f_unlimited", name=name), "ok")
     return redirect(url_for("index"))
 
@@ -2959,6 +3045,10 @@ def edit_user(name):
         speed = round(float(f.get("speed") or 0), 2)
         daily = round(float(f.get("daily") or 0), 3)
         total = round(float(f.get("total") or 0), 3)
+        new_name = (f.get("name") or name).strip()
+        dl_raw = (f.get("days_left") or "").strip()
+        days_changed = dl_raw != "" and dl_raw != (f.get("days_left_orig") or "").strip()
+        days_left = float(dl_raw) if days_changed else 0
     except ValueError:
         flash(tr("f_num"), "err")
         return redirect(url_for("index"))
@@ -2979,6 +3069,14 @@ def edit_user(name):
             err = tr("f_speed")
         elif not (0 <= daily <= 1e6 and 0 <= total <= 1e6):
             err = tr("f_edit_lim")
+        elif new_name != name and not NAME_RE.match(new_name):
+            err = tr("f_edit_name")
+        elif new_name != name and (any(x["name"] == new_name for x in others["users"])
+                                   or os.path.exists(f"{SERVER_DIR}/{new_name}.conf")
+                                   or os.path.exists(f"{ED}/pki/issued/{new_name}.crt")):
+            err = tr("f_exists")
+        elif days_changed and not 0 <= days_left <= 3650:
+            err = tr("f_edit_days")
         elif oa and not ovpn_addr_valid(oa):
             err = tr("f_oa_bad")
         elif oa_tcp and not ovpn_addr_valid(oa_tcp):
@@ -2988,6 +3086,15 @@ def edit_user(name):
         if err:
             flash(err, "err")
             return redirect(url_for("index"))
+        if new_name != name:
+            ok, e = rename_instance(u, new_name)
+            if not ok:
+                flash(tr("f_edit_fail", err=e), "err")
+                return redirect(url_for("index"))
+            name = new_name
+            if u.get("blocked"):
+                run(["systemctl", "disable", "--now", f"openvpn-server@{name}"])
+            save_state(st)
         if (new_id, new_port, proto) != (u["id"], u["port"], old_proto):
             ok, e = edit_instance(u, new_id, new_port, proto)
             if not ok:
@@ -2998,6 +3105,8 @@ def edit_user(name):
         u["speed"], u["limit_daily"], u["limit_total"] = speed or None, daily or None, total or None
         u["ovpn_addr"] = oa or None
         u["ovpn_addr_tcp"] = oa_tcp or None
+        if days_changed:
+            u["expires"] = time.time() + days_left * 86400 if days_left else None
         px_st, ex_st = feature_state()
         if px_st == "ok":
             u["px"] = f.get("px") == "1"
@@ -3996,7 +4105,7 @@ onsubmit='return confirm({{ t("confirm_regen_link", name=u.name)|tojson }})'><bu
 <a class="btn sm" href="{{ url_for('download', name=u.name) }}">{{ ic('download',15) }} {{ t('dl_ovpn') }}</a>
 <button type="button" class="btn ghost sm" data-edit data-name="{{ u.name }}" data-id="{{ u.id }}" data-port="{{ u.port }}"
  data-proto="{{ u.proto }}" data-px="{{ 1 if u.px else 0 }}" data-ex="{{ 1 if u.ex else 0 }}" data-speed="{{ '%g'|format(u.speed) if u.speed else 0 }}"
- data-daily="{{ '%g'|format(u.limit_daily) if u.limit_daily else 0 }}" data-total="{{ '%g'|format(u.limit_total) if u.limit_total else 0 }}" data-oa="{{ u.ovpn_addr or '' }}" data-oat="{{ (u.ovpn_addr_tcp if 'ovpn_addr_tcp' in u else u.ovpn_addr) or '' }}">{{ ic('edit',15) }} {{ t('edit_btn') }}</button>
+ data-daily="{{ '%g'|format(u.limit_daily) if u.limit_daily else 0 }}" data-total="{{ '%g'|format(u.limit_total) if u.limit_total else 0 }}" data-oa="{{ u.ovpn_addr or '' }}" data-oat="{{ (u.ovpn_addr_tcp if 'ovpn_addr_tcp' in u else u.ovpn_addr) or '' }}" data-days="{{ u.days_left }}">{{ ic('edit',15) }} {{ t('edit_btn') }}</button>
 <form class="ext" method="post" action="{{ url_for('extend', name=u.name) }}">
 <input name="days" type="number" inputmode="numeric" min="1" placeholder="{{ t('days_ph') }}" required><button class="btn ghost sm">{{ ic('plus',15) }} {{ t('extend') }}</button></form>
 {% if u.left_txt %}<form class="mini" method="post" action="{{ url_for('unlimit', name=u.name) }}">
@@ -4010,6 +4119,8 @@ onsubmit='return confirm({{ t("confirm_del", name=u.name)|tojson }})'><button cl
 <dialog id="ed" class="dlg"><div class="dlg-in"><form method="post" id="edf">
 <h3>{{ ic('edit',18) }} {{ t('edit_title') }} <span class="mono" id="edn"></span></h3>
 <div class="grid2">
+<div class="span2"><label>{{ t('edit_name') }}</label><input name="name" pattern="[A-Za-z0-9_-]{1,32}" maxlength="32" autocomplete="off" autocapitalize="none" spellcheck="false" style="direction:ltr" required>
+<p class="hint" style="padding-inline-start:0;margin:6px 0 0">{{ t('edit_name_hint') }}</p></div>
 <div><label>{{ t('edit_id') }}</label><input name="id" type="number" min="1" required></div>
 <div><label>{{ t('edit_port') }}</label><input name="port" type="number" min="1" max="65535" required></div>
 <div class="span2"><label>{{ t('edit_proto') }}</label><div class="seg">
@@ -4019,6 +4130,7 @@ onsubmit='return confirm({{ t("confirm_del", name=u.name)|tojson }})'><button cl
 <div class="span2"><label>{{ t('edit_speed') }}</label><input name="speed" type="number" min="0" max="10000" step="any"></div>
 <div><label>{{ t('edit_daily') }}</label><input name="daily" type="number" min="0" max="1000000" step="any"></div>
 <div><label>{{ t('edit_total') }}</label><input name="total" type="number" min="0" max="1000000" step="any"></div>
+<div class="span2"><label>{{ t('edit_days') }}</label><input name="days_left" type="number" min="0" max="3650" step="any"><input type="hidden" name="days_left_orig"></div>
 <div class="span2"><label>{{ t('oa_title') }} (UDP)</label><input name="ovpn_addr" placeholder="{{ t('oa_ph') }}" autocomplete="off" spellcheck="false" style="direction:ltr"></div>
 <div class="span2"><label>{{ t('oa_title') }} (TCP)</label><input name="ovpn_addr_tcp" placeholder="{{ t('oa_ph') }}" autocomplete="off" spellcheck="false" style="direction:ltr">
 <p class="hint" style="padding-inline-start:0;margin:6px 0 0">{{ t('eo_hint') }}</p></div>
@@ -4061,7 +4173,7 @@ var PXS={{ px_state|tojson }},EXS={{ ex_state|tojson }};
 var dlg=document.getElementById('ed'),form=document.getElementById('edf'),els=form.elements,rst=document.getElementById('edr'),cur='';
 document.querySelectorAll('[data-edit]').forEach(function(b){b.addEventListener('click',function(){
  var d=b.dataset;cur=d.name;form.action='/edit/'+d.name;document.getElementById('edn').textContent=d.name;
- els['id'].value=d.id;els['port'].value=d.port;els['speed'].value=d.speed;els['daily'].value=d.daily;els['total'].value=d.total;els['ovpn_addr'].value=d.oa||'';els['ovpn_addr_tcp'].value=d.oat||'';
+ els['name'].value=d.name;els['days_left'].value=d.days;els['days_left_orig'].value=d.days;els['id'].value=d.id;els['port'].value=d.port;els['speed'].value=d.speed;els['daily'].value=d.daily;els['total'].value=d.total;els['ovpn_addr'].value=d.oa||'';els['ovpn_addr_tcp'].value=d.oat||'';
  document.getElementById('e_'+d.proto).checked=true;rst.formAction='/reset/'+d.name;
  document.getElementById('e_px').checked=PXS==='all'||d.px==='1';document.getElementById('e_ex').checked=EXS==='all'||d.ex==='1';
  dlg.showModal();});});
@@ -4359,7 +4471,7 @@ USAGE_HTML = """
 <script>
 var I={{ jt('port','d_ago','u_none','th_created','th_down','th_up','th_total','th_share','th_live','u_local_ip','u_last',
  'u_online','u_offline','u_never','u_since','u_today','u_daily_lim','u_total_lim','u_nolimit','ago_now','ago_min','ago_h','ago_d',
- 'blk_daily','blk_total')|tojson }};
+ 'blk_daily','blk_total','blk_expired')|tojson }};
 var IC={{ icj('down','up','clock','server','calendar','activity','slash')|tojson }};
 var GB=1073741824,$=function(i){return document.getElementById(i)};
 function fb(n){var u=['B','KB','MB','GB','TB'],i=0;while(n>=1024&&i<4){n/=1024;i++}return n.toFixed(i?2:0)+' '+u[i]}
@@ -4614,6 +4726,7 @@ if __name__ == "__main__":
     drop_legacy_exit_ip()
     threading.Thread(target=migrate_management, daemon=True).start()
     threading.Thread(target=reaper, daemon=True).start()
+    threading.Thread(target=log_cleaner, daemon=True).start()
     threading.Thread(target=sampler, daemon=True).start()
     threading.Thread(target=exit_ip, daemon=True).start()
     threading.Thread(target=hist_loop, daemon=True).start()
